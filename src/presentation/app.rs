@@ -4,10 +4,10 @@ use crate::domain::error::AppError;
 use crate::domain::use_case::group_devices_by_location;
 use crate::presentation::mapper::to_device_measures_state;
 use crate::presentation::message::Message;
-use crate::presentation::state::{AppState, DeviceMeasuresState, SensorMeasuresState};
+use crate::presentation::state::{AppState, DeviceMeasuresState, MeasureState};
 use iced::widget::{
-    Column, button, column, container, horizontal_rule, horizontal_space, mouse_area, opaque,
-    pick_list, row, scrollable, stack, svg, text, text_input, tooltip,
+    Column, Row, button, column, container, horizontal_rule, horizontal_space, mouse_area, opaque,
+    pick_list, row, scrollable, stack, svg, text, text_input, tooltip, vertical_space,
 };
 use iced::widget::{
     button::{Status as ButtonStatus, Style as ButtonStyle},
@@ -16,8 +16,8 @@ use iced::widget::{
     tooltip::Position as TooltipPosition,
 };
 use iced::{
-    Alignment, Background, Border, Color, Element, Fill, Shadow, Subscription, Task, Theme, Vector,
-    time,
+    Alignment, Background, Border, Color, Element, Fill, FillPortion, Shadow, Subscription, Task,
+    Theme, Vector, time, window,
 };
 use std::time::Duration;
 use weather_station_client::Device;
@@ -31,11 +31,14 @@ const PANEL_SPACING: u16 = 12;
 const FIELD_SPACING: u16 = 8;
 const CARD_PADDING: u16 = 12;
 const CARD_SPACING: u16 = 8;
-const MEASURE_SPACING: u16 = 4;
+const MEASURE_CARD_WIDTH: u16 = 160;
+const MEASURE_CARD_HEIGHT: u16 = 168;
 const SECTION_TITLE_SIZE: u16 = 24;
 const DEVICE_TITLE_SIZE: u16 = 22;
 const BODY_SIZE: u16 = 18;
+const VALUE_SIZE: u16 = 30;
 const CAPTION_SIZE: u16 = 14;
+const DAILY_TIME_SIZE: u16 = 12;
 const ICON_BUTTON_SIZE: u16 = 44;
 
 pub(crate) const APP_TITLE: &str = "Weather Station";
@@ -54,6 +57,11 @@ const REFRESH_ICON: &[u8] = include_bytes!("../../assets/icons/refresh.svg");
 const NO_LOCATIONS_TEXT: &str = "No locations loaded";
 const NO_MEASUREMENTS_TEXT: &str = "No measurements";
 const NO_DEVICE_DATA_TEXT: &str = "No data for this device";
+const PREVIOUS_DEVICE_BUTTON: &str = "Previous";
+const NEXT_DEVICE_BUTTON: &str = "Next";
+const MIN_LABEL: &str = "min";
+const AVG_LABEL: &str = "avg";
+const MAX_LABEL: &str = "max";
 const ERROR_STATUS_PREFIX: &str = "Error";
 const LOADING_DEVICES_STATUS: &str = "Loading devices...";
 const REFRESHING_STATUS: &str = "Refreshing...";
@@ -100,12 +108,33 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         Message::ReloadClicked | Message::RefreshTick => refresh_current_location(state),
         Message::LocationSelected(location) => {
             state.selected_location = Some(location.clone());
+            state.selected_device_page = 0;
             state.current_devices = state
                 .device_location_map
                 .get(&location)
                 .cloned()
                 .unwrap_or_default();
             refresh_current_location(state)
+        }
+        Message::PreviousDevicePage => {
+            state.selected_device_page = state.selected_device_page.saturating_sub(1);
+            Task::none()
+        }
+        Message::NextDevicePage => {
+            if state.selected_device_page + 1 < state.device_measures.len() {
+                state.selected_device_page += 1;
+            }
+            Task::none()
+        }
+        Message::DevicePageSelected(index) => {
+            if index < state.device_measures.len() {
+                state.selected_device_page = index;
+            }
+            Task::none()
+        }
+        Message::WindowResized(size) => {
+            state.window_width = size.width;
+            Task::none()
         }
         Message::DevicesLoaded(result) => {
             state.is_loading_devices = false;
@@ -125,6 +154,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                         .and_then(|location| state.device_location_map.get(location))
                         .cloned()
                         .unwrap_or_default();
+                    state.selected_device_page = 0;
                     refresh_current_location(state)
                 }
                 Err(error) => {
@@ -139,6 +169,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 Ok(measures) => {
                     state.error = None;
                     state.device_measures = measures;
+                    clamp_selected_device_page(state);
                 }
                 Err(error) => {
                     state.error = Some(error.to_string());
@@ -158,12 +189,17 @@ pub fn theme(state: &AppState) -> Theme {
 }
 
 pub fn subscription(state: &AppState) -> Subscription<Message> {
+    let resize_events = window::resize_events().map(|(_id, size)| Message::WindowResized(size));
+
     if state.settings.refresh_interval_seconds == 0 {
-        return Subscription::none();
+        return resize_events;
     }
 
-    time::every(Duration::from_secs(state.settings.refresh_interval_seconds))
-        .map(|_| Message::RefreshTick)
+    Subscription::batch([
+        resize_events,
+        time::every(Duration::from_secs(state.settings.refresh_interval_seconds))
+            .map(|_| Message::RefreshTick),
+    ])
 }
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
@@ -234,17 +270,8 @@ fn top_bar(state: &AppState) -> Element<'_, Message> {
 }
 
 fn dashboard(state: &AppState) -> Element<'_, Message> {
-    let mut measures = Column::new().spacing(PANEL_SPACING);
-    for device in &state.device_measures {
-        measures = measures.push(device_measures(device));
-    }
-
-    if state.device_measures.is_empty() {
-        measures = measures.push(text(NO_MEASUREMENTS_TEXT).size(BODY_SIZE));
-    }
-
     container(
-        column![location_selector(state), scrollable(measures).height(Fill)]
+        column![location_selector(state), device_pager(state)]
             .spacing(PAGE_SPACING)
             .width(Fill),
     )
@@ -283,49 +310,173 @@ fn location_selector(state: &AppState) -> Element<'_, Message> {
         .into()
 }
 
-fn device_measures(device: &DeviceMeasuresState) -> Element<'_, Message> {
-    let mut content = Column::new()
-        .spacing(CARD_SPACING)
-        .push(text(&device.device_name).size(DEVICE_TITLE_SIZE));
-
-    if device.sensors.is_empty() {
-        content = content.push(text(NO_DEVICE_DATA_TEXT));
+fn device_pager(state: &AppState) -> Element<'_, Message> {
+    if state.device_measures.is_empty() {
+        return container(text(NO_MEASUREMENTS_TEXT).size(BODY_SIZE))
+            .width(Fill)
+            .height(Fill)
+            .center(Fill)
+            .into();
     }
 
-    for sensor in &device.sensors {
-        content = content.push(sensor_measures(sensor));
-    }
+    let selected_index = state
+        .selected_device_page
+        .min(state.device_measures.len().saturating_sub(1));
+    let device = &state.device_measures[selected_index];
 
-    container(content)
-        .padding(CARD_PADDING)
+    container(
+        column![
+            device_page_header(device),
+            scrollable(measure_grid(device, state.window_width)).height(Fill),
+            pager_controls(selected_index, state.device_measures.len()),
+        ]
+        .spacing(PAGE_SPACING)
         .width(Fill)
-        .style(surface_panel)
+        .height(Fill),
+    )
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+fn device_page_header(device: &DeviceMeasuresState) -> Element<'_, Message> {
+    text(&device.device_name)
+        .size(DEVICE_TITLE_SIZE)
+        .width(Fill)
+        .center()
         .into()
 }
 
-fn sensor_measures(sensor: &SensorMeasuresState) -> Element<'_, Message> {
-    let mut content = Column::new()
-        .spacing(MEASURE_SPACING)
-        .push(text(sensor.sensor_text()).size(BODY_SIZE));
+fn measure_grid(device: &DeviceMeasuresState, window_width: f32) -> Element<'_, Message> {
+    if device.measures.is_empty() {
+        return container(text(NO_DEVICE_DATA_TEXT).size(BODY_SIZE))
+            .width(Fill)
+            .padding(PAGE_PADDING)
+            .style(surface_panel)
+            .into();
+    }
 
-    for measure in &sensor.measures {
-        content = content.push(horizontal_rule(1)).push(
+    let width = window_width - f32::from(PAGE_PADDING) * 2.0;
+    let columns = measure_grid_columns(width, device.measures.len());
+    let mut grid = Column::new().spacing(CARD_SPACING).width(Fill);
+
+    for chunk in device.measures.chunks(columns) {
+        let mut row = Row::new().spacing(CARD_SPACING).align_y(Alignment::Center);
+        for measure in chunk {
+            row = row.push(measure_card(measure));
+        }
+        grid = grid.push(container(row).width(Fill).center_x(Fill));
+    }
+
+    container(grid).padding(CARD_PADDING).width(Fill).into()
+}
+
+fn measure_grid_columns(width: f32, measure_count: usize) -> usize {
+    let content_width = (width - f32::from(CARD_PADDING) * 2.0).max(f32::from(MEASURE_CARD_WIDTH));
+    let card_width = f32::from(MEASURE_CARD_WIDTH);
+    let spacing = f32::from(CARD_SPACING);
+    let columns = ((content_width + spacing) / (card_width + spacing)).floor() as usize;
+
+    columns.max(1).min(measure_count)
+}
+
+fn measure_card(measure: &MeasureState) -> Element<'_, Message> {
+    let daily = if measure.show_daily_calculations {
+        row![
+            daily_measure_cell(MIN_LABEL, &measure.value_min, Some(&measure.time_min)),
+            daily_measure_cell(AVG_LABEL, &measure.value_average, None),
+            daily_measure_cell(MAX_LABEL, &measure.value_max, Some(&measure.time_max)),
+        ]
+        .spacing(CARD_SPACING)
+        .width(Fill)
+        .align_y(Alignment::Center)
+    } else {
+        row![].width(Fill)
+    };
+
+    container(
+        column![
             column![
-                row![
-                    text(&measure.title).size(BODY_SIZE),
-                    horizontal_space(),
-                    text(&measure.value).size(BODY_SIZE),
-                ]
-                .spacing(PANEL_SPACING)
-                .align_y(Alignment::Center),
-                text(measure.updated_text()).size(CAPTION_SIZE),
-                text(measure.daily_text()).size(CAPTION_SIZE),
+                text(&measure.place).size(CAPTION_SIZE).width(Fill).center(),
+                text(&measure.title).size(CAPTION_SIZE).width(Fill).center(),
             ]
-            .spacing(MEASURE_SPACING),
+            .spacing(2)
+            .width(Fill),
+            vertical_space(),
+            text(&measure.value).size(VALUE_SIZE).width(Fill).center(),
+            vertical_space(),
+            daily,
+        ]
+        .spacing(CARD_SPACING)
+        .align_x(Alignment::Center)
+        .width(Fill)
+        .height(Fill),
+    )
+    .width(MEASURE_CARD_WIDTH)
+    .height(MEASURE_CARD_HEIGHT)
+    .padding(CARD_PADDING)
+    .style(measure_card_style)
+    .into()
+}
+
+fn daily_measure_cell<'a>(
+    label: &'static str,
+    value: &'a str,
+    time: Option<&'a str>,
+) -> Element<'a, Message> {
+    column![
+        text(time.unwrap_or(""))
+            .size(DAILY_TIME_SIZE)
+            .width(Fill)
+            .center(),
+        text(value).size(CAPTION_SIZE).width(Fill).center(),
+        text(label).size(DAILY_TIME_SIZE).width(Fill).center(),
+    ]
+    .spacing(2)
+    .width(FillPortion(1))
+    .align_x(Alignment::Center)
+    .into()
+}
+
+fn pager_controls(selected_index: usize, page_count: usize) -> Element<'static, Message> {
+    if page_count <= 1 {
+        return container(text("")).height(0).into();
+    }
+
+    let previous_button = if selected_index == 0 {
+        button(PREVIOUS_DEVICE_BUTTON)
+    } else {
+        button(PREVIOUS_DEVICE_BUTTON).on_press(Message::PreviousDevicePage)
+    };
+    let next_button = if selected_index + 1 >= page_count {
+        button(NEXT_DEVICE_BUTTON)
+    } else {
+        button(NEXT_DEVICE_BUTTON).on_press(Message::NextDevicePage)
+    };
+
+    let mut dots = Row::new().spacing(6).align_y(Alignment::Center);
+    for index in 0..page_count {
+        let dot = if index == selected_index {
+            "●"
+        } else {
+            "○"
+        };
+        dots = dots.push(
+            button(text(dot).size(BODY_SIZE))
+                .padding(4)
+                .style(page_dot_button_style)
+                .on_press(Message::DevicePageSelected(index)),
         );
     }
 
-    container(content).padding(CARD_PADDING).width(Fill).into()
+    container(
+        row![previous_button, dots, next_button]
+            .spacing(PANEL_SPACING)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .center_x(Fill)
+    .into()
 }
 
 fn status_badge(state: &AppState) -> Element<'_, Message> {
@@ -502,6 +653,16 @@ fn apply_settings(state: &mut AppState) -> Task<Message> {
     configure_repository(state)
 }
 
+fn clamp_selected_device_page(state: &mut AppState) {
+    if state.device_measures.is_empty() {
+        state.selected_device_page = 0;
+    } else {
+        state.selected_device_page = state
+            .selected_device_page
+            .min(state.device_measures.len().saturating_sub(1));
+    }
+}
+
 fn app_background(theme: &Theme) -> ContainerStyle {
     let palette = theme.extended_palette();
 
@@ -543,6 +704,25 @@ fn surface_panel(theme: &Theme) -> ContainerStyle {
     }
 }
 
+fn measure_card_style(theme: &Theme) -> ContainerStyle {
+    let palette = theme.extended_palette();
+
+    ContainerStyle {
+        text_color: Some(palette.background.base.text),
+        background: Some(palette.background.weak.color.into()),
+        border: Border {
+            color: palette.background.strong.color,
+            width: 1.0,
+            radius: 5.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba8(0, 0, 0, 0.12),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
+        },
+    }
+}
+
 fn drawer_panel(theme: &Theme) -> ContainerStyle {
     let palette = theme.extended_palette();
 
@@ -559,6 +739,18 @@ fn drawer_panel(theme: &Theme) -> ContainerStyle {
             offset: Vector::new(3.0, 0.0),
             blur_radius: 14.0,
         },
+    }
+}
+
+fn page_dot_button_style(theme: &Theme, _status: ButtonStatus) -> ButtonStyle {
+    ButtonStyle {
+        background: None,
+        text_color: if theme.extended_palette().is_dark {
+            Color::WHITE
+        } else {
+            Color::from_rgb8(0x42, 0x42, 0x42)
+        },
+        ..Default::default()
     }
 }
 
@@ -616,6 +808,7 @@ fn configure_repository(state: &mut AppState) -> Task<Message> {
         state.device_location_map.clear();
         state.current_devices.clear();
         state.device_measures.clear();
+        state.selected_device_page = 0;
         return Task::none();
     };
 

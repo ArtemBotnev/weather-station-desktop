@@ -18,6 +18,8 @@ pub struct AppState {
     pub device_location_map: BTreeMap<String, Vec<Device>>,
     pub current_devices: Vec<Device>,
     pub device_measures: Vec<DeviceMeasuresState>,
+    pub selected_device_page: usize,
+    pub window_width: f32,
     pub is_loading_devices: bool,
     pub is_refreshing: bool,
     pub error: Option<String>,
@@ -41,6 +43,8 @@ impl Default for AppState {
             device_location_map: BTreeMap::new(),
             current_devices: Vec::new(),
             device_measures: Vec::new(),
+            selected_device_page: 0,
+            window_width: 800.0,
             is_loading_devices: false,
             is_refreshing: false,
             error: None,
@@ -51,19 +55,13 @@ impl Default for AppState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceMeasuresState {
     pub device_name: String,
-    pub sensors: Vec<SensorMeasuresState>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SensorMeasuresState {
-    pub sensor_name: String,
-    pub sensor_place: String,
     pub measures: Vec<MeasureState>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeasureState {
     pub title: String,
+    pub place: String,
     pub value: String,
     pub time: String,
     pub value_min: String,
@@ -71,49 +69,5 @@ pub struct MeasureState {
     pub value_max: String,
     pub time_min: String,
     pub time_max: String,
-}
-
-impl MeasureState {
-    const UPDATED_LABEL: &'static str = "Updated";
-    const DAILY_LABEL: &'static str = "Daily";
-    const MIN_LABEL: &'static str = "min";
-    const AT_LABEL: &'static str = "at";
-    const AVG_LABEL: &'static str = "avg";
-    const MAX_LABEL: &'static str = "max";
-
-    pub fn updated_text(&self) -> String {
-        format!("{}: {}", Self::UPDATED_LABEL, self.time)
-    }
-
-    pub fn daily_text(&self) -> String {
-        format!(
-            "{}: {} {} {} {}, {} {}, {} {} {} {}",
-            Self::DAILY_LABEL,
-            Self::MIN_LABEL,
-            self.value_min,
-            Self::AT_LABEL,
-            self.time_min,
-            Self::AVG_LABEL,
-            self.value_average,
-            Self::MAX_LABEL,
-            self.value_max,
-            Self::AT_LABEL,
-            self.time_max
-        )
-    }
-}
-
-impl SensorMeasuresState {
-    const SENSOR_LABEL: &'static str = "Sensor";
-    const SENSOR_SEPARATOR: &'static str = " / ";
-
-    pub fn sensor_text(&self) -> String {
-        format!(
-            "{}: {}{}{}",
-            Self::SENSOR_LABEL,
-            self.sensor_name,
-            Self::SENSOR_SEPARATOR,
-            self.sensor_place
-        )
-    }
+    pub show_daily_calculations: bool,
 }

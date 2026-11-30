@@ -1,6 +1,7 @@
 use crate::app::settings::ThemeMode;
 use crate::domain::error::AppError;
 use crate::presentation::state::DeviceMeasuresState;
+use iced::Size;
 use weather_station_client::Device;
 
 #[derive(Debug, Clone)]
@@ -15,6 +16,10 @@ pub enum Message {
     ReloadClicked,
     RefreshTick,
     LocationSelected(String),
+    PreviousDevicePage,
+    NextDevicePage,
+    DevicePageSelected(usize),
+    WindowResized(Size),
     DevicesLoaded(Result<Vec<Device>, AppError>),
     MeasurementsLoaded(Result<Vec<DeviceMeasuresState>, AppError>),
 }
