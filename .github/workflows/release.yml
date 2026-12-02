@@ -1,0 +1,50 @@
+name: Build release binaries
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            binary_path: target/release/weather-station-desktop
+            archive_name: weather-station-desktop-linux-x86_64.tar.gz
+          - name: windows
+            os: windows-latest
+            binary_path: target/release/weather-station-desktop.exe
+            archive_name: weather-station-desktop-windows-x86_64.zip
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo build --release --workspace
+
+      - name: Package Linux binary
+        if: matrix.name == 'linux'
+        run: tar -czf ${{ matrix.archive_name }} -C target/release weather-station-desktop
+
+      - name: Package Windows binary
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: Compress-Archive -Path ${{ matrix.binary_path }} -DestinationPath ${{ matrix.archive_name }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive_name }}
+          path: ${{ matrix.archive_name }}
