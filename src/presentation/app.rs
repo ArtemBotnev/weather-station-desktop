@@ -33,6 +33,7 @@ const CARD_PADDING: u16 = 12;
 const CARD_SPACING: u16 = 8;
 const MEASURE_CARD_WIDTH: u16 = 160;
 const MEASURE_CARD_HEIGHT: u16 = 168;
+const MEASURE_CARD_PADDING: u16 = 4;
 const SECTION_TITLE_SIZE: u16 = 24;
 const DEVICE_TITLE_SIZE: u16 = 22;
 const BODY_SIZE: u16 = 18;
@@ -60,7 +61,7 @@ const NO_DEVICE_DATA_TEXT: &str = "No data for this device";
 const PREVIOUS_DEVICE_BUTTON: &str = "Previous";
 const NEXT_DEVICE_BUTTON: &str = "Next";
 const MIN_LABEL: &str = "min";
-const AVG_LABEL: &str = "avg";
+const AVG_LABEL: &str = "average";
 const MAX_LABEL: &str = "max";
 const ERROR_STATUS_PREFIX: &str = "Error";
 const LOADING_DEVICES_STATUS: &str = "Loading devices...";
@@ -414,7 +415,7 @@ fn measure_card(measure: &MeasureState) -> Element<'_, Message> {
     )
     .width(MEASURE_CARD_WIDTH)
     .height(MEASURE_CARD_HEIGHT)
-    .padding(CARD_PADDING)
+    .padding(MEASURE_CARD_PADDING)
     .style(measure_card_style)
     .into()
 }
